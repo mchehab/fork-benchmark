@@ -1,0 +1,50 @@
+#!/bin/sh
+set -eu
+
+if [ "$#" -lt 1 ]; then
+	printf 'Usage: %s CASE [forks_test arguments]\n' "$0" >&2
+	exit 2
+fi
+
+case "$1" in
+	fork-dynamic|fork-static|posix_spawn-dynamic|posix_spawn-static|vfork-dynamic|vfork-static)
+		case_name=$1
+		;;
+	*)
+		printf 'Unknown forks_test case: %s\n' "$1" >&2
+		exit 2
+		;;
+esac
+shift
+
+root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+target="bin/forks_test-$case_name"
+binary="$root/$target"
+temporary="$binary.$$"
+ls_temporary="$root/bin/ls-static.$$"
+trap 'rm -f "$temporary" "$ls_temporary"' EXIT HUP INT TERM
+mkdir -p "$root/bin"
+
+case "$case_name" in
+	fork-*) api_flag=-DFORKS_FORK ;;
+	posix_spawn-*) api_flag=-DFORKS_POSIX_SPAWN ;;
+	vfork-*) api_flag=-DFORKS_VFORK ;;
+esac
+
+case "$case_name" in
+	*-static)
+		link_flag=-DFORKS_STATIC
+		ls_binary="$root/bin/ls-static"
+		"${CC:-cc}" -O2 -Wall -Wextra -Werror -std=c11 -static \
+			-o "$ls_temporary" "$root/src/ls_static.c"
+		mv -f "$ls_temporary" "$ls_binary"
+		;;
+	*) link_flag=-DFORKS_DYNAMIC ;;
+esac
+
+"${CC:-cc}" -O2 -Wall -Wextra -Werror -std=c11 -pthread \
+	"$link_flag" "$api_flag" -o "$temporary" \
+	"$root/src/forks_test.c"
+mv -f "$temporary" "$binary"
+trap - EXIT HUP INT TERM
+exec "$root/$target" "$@"
